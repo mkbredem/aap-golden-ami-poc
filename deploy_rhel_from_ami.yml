@@ -1,0 +1,79 @@
+---
+- name: Deploy RHEL from an AMI into a private subnet
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aws_region: us-east-2
+    instance_type: t3.small
+    ami_id: ""
+    ami_name_pattern: "RHEL-9.*_HVM*-x86_64-*Hourly2-GP3"
+    ami_owner: "309956199498"   # Red Hat
+    vm_names: ["rhel9-golden-01"]
+    root_volume_gb: 20
+    demo_tag: golden-ami-poc
+  tasks:
+    - name: Check required variables
+      ansible.builtin.assert:
+        that:
+          - subnet_id is defined and subnet_id | length > 0
+          - security_group_ids is defined and security_group_ids | length > 0
+          - key_name is defined and key_name | length > 0
+        fail_msg: "Set subnet_id, security_group_ids and key_name (extra vars or survey)."
+
+    - name: Look up the latest Red Hat RHEL 9 AMI when no ami_id is given
+      amazon.aws.ec2_ami_info:
+        region: "{{ aws_region }}"
+        owners: ["{{ ami_owner }}"]
+        filters:
+          name: "{{ ami_name_pattern }}"
+          architecture: x86_64
+          state: available
+      register: rhel_amis
+      when: ami_id | length == 0
+
+    - name: Pick the AMI
+      ansible.builtin.set_fact:
+        _ami: "{{ ami_id if ami_id | length > 0 else (rhel_amis.images | sort(attribute='creation_date') | last).image_id }}"
+
+    - name: Launch instances (private IP only)
+      amazon.aws.ec2_instance:
+        region: "{{ aws_region }}"
+        name: "{{ item }}"
+        image_id: "{{ _ami }}"
+        instance_type: "{{ instance_type }}"
+        key_name: "{{ key_name }}"
+        vpc_subnet_id: "{{ subnet_id }}"
+        security_groups: "{{ security_group_ids }}"
+        network:
+          assign_public_ip: false
+        volumes:
+          - device_name: /dev/sda1
+            ebs:
+              volume_size: "{{ root_volume_gb }}"
+              volume_type: gp3
+              delete_on_termination: true
+        tags:
+          demo: "{{ demo_tag }}"
+          os: rhel
+          launched_by: ansible-automation-platform
+        state: running
+        wait: true
+      loop: "{{ vm_names }}"
+      register: launched
+
+    - name: Show what was launched
+      ansible.builtin.debug:
+        msg: "{{ item.instances[0].tags.Name }} {{ item.instances[0].instance_id }} {{ item.instances[0].private_ip_address }} ({{ _ami }})"
+      loop: "{{ launched.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Wait for SSH on the private IPs (from the execution node)
+      ansible.builtin.wait_for:
+        host: "{{ item.instances[0].private_ip_address }}"
+        port: 22
+        timeout: 300
+      loop: "{{ launched.results }}"
+      loop_control:
+        label: "{{ item.item }}"

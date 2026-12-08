@@ -1,0 +1,48 @@
+---
+- name: Apply example golden-image baseline
+  hosts: all
+  become: true
+  vars:
+    login_banner: |
+      Authorized use only. Activity on this system is monitored and audited.
+    pw_minlen: 14
+    pw_max_days: 90
+  tasks:
+    - name: Password complexity (pwquality)
+      ansible.builtin.copy:
+        dest: /etc/security/pwquality.conf.d/50-golden.conf
+        content: |
+          minlen = {{ pw_minlen }}
+          dcredit = -1
+          ucredit = -1
+          lcredit = -1
+          ocredit = -1
+        mode: "0644"
+
+    - name: Password aging
+      ansible.builtin.lineinfile:
+        path: /etc/login.defs
+        regexp: '^PASS_MAX_DAYS'
+        line: "PASS_MAX_DAYS   {{ pw_max_days }}"
+
+    - name: Login banner
+      ansible.builtin.copy:
+        dest: "{{ item }}"
+        content: "{{ login_banner }}"
+        mode: "0644"
+      loop: [/etc/issue, /etc/issue.net, /etc/motd]
+
+    - name: auditd installed and running
+      ansible.builtin.dnf:
+        name: audit
+        state: present
+
+    - name: auditd enabled
+      ansible.builtin.service:
+        name: auditd
+        state: started
+        enabled: true
+
+    - name: Hostname follows the naming standard (inventory name)
+      ansible.builtin.hostname:
+        name: "{{ inventory_hostname }}"

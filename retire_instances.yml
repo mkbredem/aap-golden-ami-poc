@@ -1,0 +1,23 @@
+---
+- name: Terminate instances created by this demo
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aws_region: us-east-2
+    demo_tag: golden-ami-poc
+  tasks:
+    - name: Find demo instances
+      amazon.aws.ec2_instance_info:
+        region: "{{ aws_region }}"
+        filters:
+          tag:demo: "{{ demo_tag }}"
+          instance-state-name: [pending, running, stopped]
+      register: found
+
+    - name: Terminate them
+      amazon.aws.ec2_instance:
+        region: "{{ aws_region }}"
+        instance_ids: "{{ found.instances | map(attribute='instance_id') | list }}"
+        state: absent
+      when: found.instances | length > 0
